@@ -10,4 +10,6 @@ plugins {
     // Pertemuan 4: Hilt + KSP
     alias(libs.plugins.hilt) apply false
     alias(libs.plugins.ksp) apply false
+    // Pertemuan 5: Apollo Kotlin (GraphQL)
+    alias(libs.plugins.apollo) apply false
 }

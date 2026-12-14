@@ -1,0 +1,16 @@
+# Subset skema Countries GraphQL API (https://countries.trevorblades.com/)
+# Hanya berisi bagian yang dipakai oleh GetCountries.graphql.
+# Skema lengkap dapat diunduh dengan:
+#   ./gradlew downloadServiceApolloSchemaFromIntrospection \
+#     --endpoint="https://countries.trevorblades.com/" \
+#     --schema="app/src/main/graphql/schema.graphqls"
+
+type Query {
+  countries: [Country!]!
+}
+
+type Country {
+  code: ID!
+  name: String!
+  capital: String
+}
