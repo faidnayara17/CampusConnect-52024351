@@ -223,3 +223,86 @@ Simpan screenshot ke `docs/screenshots/` dengan nama berikut:
 - **Loading REST**: buka Pengumuman dan screenshot cepat; atau sementara tambahkan `delay(3000)` di
   awal `muatUlang()` (hapus lagi setelah screenshot).
 - **Error GraphQL**: sama seperti Error REST, buka Info Mitra saat offline.
+
+
+## Pertemuan 6 — Local Storage & Arsitektur Offline-First (Room)
+
+### Ringkasan
+Fitur Pengumuman kini memakai **Room sebagai Single Source of Truth**. REST API (Retrofit) tidak lagi
+dibaca langsung oleh UI, tetapi hanya dipakai untuk memperbarui isi Room. Fitur Info Mitra (GraphQL)
+dan Notifikasi Live (WebSocket) tidak diubah.
+
+```
+Sebelum (P5):  REST API ------------------------------> Repository -> ViewModel -> UI
+Sesudah (P6):  REST API -> Repository.refresh() -> Room -> Flow -> Repository.observeAnnouncements() -> ViewModel -> UI
+```
+
+### Implementasi
+| Komponen | File | Keterangan |
+|---|---|---|
+| Entity | `data/local/AnnouncementEntity.kt` | `serverId` (dari `id` server) sebagai `@PrimaryKey`, bukan auto-generate |
+| DAO | `data/local/AnnouncementDao.kt` | `observeAll(): Flow`, `insertAll` (REPLACE), `deleteAll`, `replaceAll` (`@Transaction`) |
+| Database | `data/local/AppDatabase.kt` | `version = 1`, `exportSchema = false` |
+| Hilt | `di/DatabaseModule.kt` | menyediakan `AppDatabase` (singleton) dan `AnnouncementDao` |
+| Repository | `data/repository/AnnouncementRepository.kt` | `observeAnnouncements()` baca Room; `refresh()` API -> Entity -> `replaceAll()` |
+| ViewModel | `presentation/AnnouncementViewModel.kt` | state: `announcements`, `isRefreshing`, `refreshError` |
+| UI | `presentation/AnnouncementScreen.kt` | daftar dari Room, indikator refresh, pesan gagal, tombol Refresh |
+
+### Catatan teknis (penyesuaian terhadap modul)
+- **Room 2.8.5**, bukan 2.6.1. Room 2.6.1 dirilis sebelum Kotlin 2.x / KSP2; proyek ini memakai Kotlin 2.2.20 + KSP 2.3.10.
+- **Bug pada contoh modul**: `Pengumuman(entity.title, entity.body)` tidak cocok dengan model domain
+  (`id`, `judul`, `isi`). Dipakai pemetaan bernama: `Pengumuman(id = entity.serverId, judul = entity.title, isi = entity.body)`.
+- **Binding ganda Hilt**: `AnnouncementRepository` sekarang memakai `@Inject constructor` + `@Singleton`,
+  sehingga provider lama di `NetworkModule` dihapus. Jika tidak, Hilt gagal dengan error `DuplicateBindings`.
+- **Kontrak `Result` dari P5 dipertahankan**: `refresh()` mengembalikan `Result<Unit>` dengan pesan error
+  yang ramah (offline, HTTP error), bukan melempar exception ke ViewModel.
+- **Kegagalan tidak menghapus cache**: `dao.replaceAll()` hanya dipanggil setelah `api.getAnnouncements()` berhasil.
+  Jika API melempar exception, Room tidak tersentuh.
+- **Dua tahap kondisi UI**: cache kosong + refresh gagal -> pesan error + tombol *Coba Lagi*; cache ada + refresh
+  gagal -> daftar tetap tampil dengan pesan "Menampilkan data tersimpan."
+- `isRefreshing` bernilai awal `true` agar saat pertama dibuka tidak sempat berkedip "Belum ada pengumuman".
+
+### Tiga kondisi arsitektur offline-first
+| Kondisi | Perilaku |
+|---|---|
+| Online, cache kosong | Room kosong -> UI loading; refresh sukses -> Room terisi -> Flow memperbarui UI |
+| Offline, cache ada | Room tetap menyediakan data terakhir; refresh gagal -> hanya pesan error, data tidak hilang |
+| Online kembali | Refresh sukses -> `replaceAll()` -> UI diperbarui otomatis lewat Flow |
+
+### Bukti tidak ada duplikasi data
+1. **Otomatis**: `app/src/androidTest/.../AnnouncementDaoTest.kt` (3 tes: replaceAll berulang, REPLACE per ID,
+   cache lama tergantikan). Jalankan dengan emulator aktif: `./gradlew :app:connectedDebugAndroidTest`.
+2. **Manual**: Android Studio > *App Inspection* > *Database Inspector* > `campusconnect.db` > tabel
+   `announcements`. Setelah refresh berkali-kali jumlah baris tetap **100** (JSONPlaceholder `/posts` = 100 data),
+   dan `serverId` unik 1..100.
+
+### Skenario pengujian (isi kolom Hasil setelah dijalankan)
+| No | Skenario | Hasil yang diharapkan | Hasil |
+|---|---|---|---|
+| 1 | Online, cache kosong (install baru / clear data), buka Pengumuman | Loading lalu 100 pengumuman tampil; Room terisi | ☐ |
+| 2 | Airplane mode ON, hentikan paksa aplikasi, buka lagi, buka Pengumuman | Daftar terakhir tetap tampil + pesan gagal memperbarui; data tidak hilang | ☐ |
+| 3 | Airplane mode OFF, tekan Refresh | Indikator refresh, pesan error hilang, data diperbarui | ☐ |
+| 4 | Tekan Refresh 3x saat online, cek Database Inspector | Jumlah baris tetap 100 (tidak ganda) | ☐ |
+| 5 | Tutup & buka ulang aplikasi | Daftar langsung tampil dari Room | ☐ |
+| 6 | Buka Info Mitra dan Notifikasi Live | Tetap berfungsi seperti Pertemuan 5 | ☐ |
+| 7 | Offline + cache kosong (clear data, Airplane ON) | Pesan error + tombol Coba Lagi | ☐ |
+
+### Bukti Eksekusi
+Simpan screenshot ke `docs/screenshots/`:
+
+| File | Isi |
+|---|---|
+| `p6-online.png` | Pengumuman, kondisi online |
+| `p6-offline.png` | Pengumuman, Airplane mode ON (data tersimpan + pesan gagal) |
+| `p6-online-kembali.png` | Setelah koneksi aktif dan Refresh berhasil |
+| `p6-database-inspector.png` | Tabel `announcements` (100 baris, `serverId` unik) |
+
+![Online](docs/screenshots/p6-online.png)
+![Offline](docs/screenshots/p6-offline.png)
+![Online Kembali](docs/screenshots/p6-online-kembali.png)
+![Database Inspector](docs/screenshots/p6-database-inspector.png)
+
+### Room vs SQLDelight (ringkas)
+Room dipilih karena terintegrasi dengan Jetpack (Flow, ViewModel, Hilt) dan fitur yang dibangun hanya
+untuk Android. SQLDelight lebih cocok jika penyimpanan lokal ingin dipindahkan ke modul `:shared`
+agar dipakai bersama target Desktop/iOS.

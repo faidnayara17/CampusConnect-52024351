@@ -1,7 +1,6 @@
 package com.kharisma.campusconnect.di
 
 import com.kharisma.campusconnect.data.remote.AnnouncementApi
-import com.kharisma.campusconnect.data.repository.AnnouncementRepository
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -53,11 +52,5 @@ object NetworkModule {
     @Singleton
     fun provideAnnouncementApi(retrofit: Retrofit): AnnouncementApi {
         return retrofit.create(AnnouncementApi::class.java)
-    }
-
-    @Provides
-    @Singleton
-    fun provideAnnouncementRepository(api: AnnouncementApi): AnnouncementRepository {
-        return AnnouncementRepository(api)
     }
 }

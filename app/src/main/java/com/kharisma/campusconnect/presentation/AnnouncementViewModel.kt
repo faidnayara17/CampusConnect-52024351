@@ -12,31 +12,41 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-sealed class AnnouncementUiState {
-    object Loading : AnnouncementUiState()
-    data class Success(val data: List<Pengumuman>) : AnnouncementUiState()
-    data class Error(val message: String) : AnnouncementUiState()
-}
-
 @HiltViewModel
 class AnnouncementViewModel @Inject constructor(
     private val repository: AnnouncementRepository
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow<AnnouncementUiState>(AnnouncementUiState.Loading)
-    val uiState: StateFlow<AnnouncementUiState> = _uiState.asStateFlow()
+    // Sumber data daftar: Room (via Repository), bukan hasil REST langsung.
+    private val _announcements = MutableStateFlow<List<Pengumuman>>(emptyList())
+    val announcements: StateFlow<List<Pengumuman>> = _announcements.asStateFlow()
+
+    // Awalnya true agar saat pertama dibuka UI menampilkan loading,
+    // bukan sekilas pesan "belum ada pengumuman".
+    private val _isRefreshing = MutableStateFlow(true)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private val _refreshError = MutableStateFlow<String?>(null)
+    val refreshError: StateFlow<String?> = _refreshError.asStateFlow()
 
     init {
-        muatUlang()
+        viewModelScope.launch {
+            repository.observeAnnouncements().collect { data ->
+                _announcements.value = data
+            }
+        }
+        refreshAnnouncements()
     }
 
-    fun muatUlang() {
+    fun refreshAnnouncements() {
         viewModelScope.launch {
-            _uiState.value = AnnouncementUiState.Loading
-            _uiState.value = when (val hasil = repository.getAnnouncements()) {
-                is Result.Success -> AnnouncementUiState.Success(hasil.data)
-                is Result.Error -> AnnouncementUiState.Error(hasil.message)
+            _isRefreshing.value = true
+            _refreshError.value = null
+            when (val hasil = repository.refresh()) {
+                is Result.Success -> Unit // Room memancarkan data baru lewat Flow
+                is Result.Error -> _refreshError.value = hasil.message
             }
+            _isRefreshing.value = false
         }
     }
 }
